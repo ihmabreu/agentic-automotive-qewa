@@ -1,6 +1,6 @@
 [project]
 name = "agentic-automotive-qewa"
-version = "1.0.0"
+version = "2.0.0"
 description = "Agentic Automotive QEWA — Quality Early Warning & Act for connected vehicles, on Confluent Cloud (Streaming Agents + Lightning Tables)"
 readme = "README.md"
 license = { text = "GPL-3.0-or-later" }

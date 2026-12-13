@@ -127,15 +127,27 @@
       "default": null
     },
     {
-      "name": "planned_at",
+      "name": "baseline_upper_per_1000",
       "type": [
         "null",
-        {
-          "type": "long",
-          "logicalType": "timestamp-millis"
-        }
+        "double"
       ],
       "default": null
+    },
+    {
+      "name": "peak_rate_per_1000",
+      "type": [
+        "null",
+        "double"
+      ],
+      "default": null
+    },
+    {
+      "name": "planned_at",
+      "type": {
+        "type": "long",
+        "logicalType": "timestamp-millis"
+      }
     }
   ]
 }

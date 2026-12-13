@@ -12,6 +12,14 @@
       "type": "string"
     },
     {
+      "name": "severity",
+      "type": [
+        "null",
+        "string"
+      ],
+      "default": null
+    },
+    {
       "name": "decision",
       "type": "string"
     },
@@ -22,6 +30,18 @@
     {
       "name": "engineer",
       "type": "string"
+    },
+    {
+      "name": "engineer_id",
+      "type": "string"
+    },
+    {
+      "name": "approvers",
+      "type": [
+        "null",
+        "string"
+      ],
+      "default": null
     },
     {
       "name": "engineer_note",
@@ -60,6 +80,22 @@
       "type": [
         "null",
         "int"
+      ],
+      "default": null
+    },
+    {
+      "name": "baseline_upper_per_1000",
+      "type": [
+        "null",
+        "double"
+      ],
+      "default": null
+    },
+    {
+      "name": "peak_rate_per_1000",
+      "type": [
+        "null",
+        "double"
       ],
       "default": null
     },

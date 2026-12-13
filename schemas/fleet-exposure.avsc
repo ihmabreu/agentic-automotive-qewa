@@ -1,0 +1,22 @@
+{
+  "type": "record",
+  "name": "fleet_exposure_value",
+  "namespace": "org.apache.flink.avro.generated.record",
+  "fields": [
+    {
+      "name": "cohort_id",
+      "type": "string"
+    },
+    {
+      "name": "vehicles_online",
+      "type": "int"
+    },
+    {
+      "name": "event_time",
+      "type": {
+        "type": "long",
+        "logicalType": "timestamp-millis"
+      }
+    }
+  ]
+}

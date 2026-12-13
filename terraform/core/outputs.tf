@@ -168,3 +168,13 @@ output "dedicated_cluster" {
   value       = local.dedicated_cluster
   description = "True when the Kafka cluster is Dedicated, which the hotel webhook connector needs"
 }
+
+output "app_manager_tableflow_api_key" {
+  value     = confluent_api_key.app-manager-tableflow-api-key.id
+  sensitive = true
+}
+
+output "app_manager_tableflow_api_secret" {
+  value     = confluent_api_key.app-manager-tableflow-api-key.secret
+  sensitive = true
+}

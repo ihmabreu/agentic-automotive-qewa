@@ -1,37 +1,40 @@
--- Execution plan: a quality engineer approved a case in the app (case_decisions). The containment planner agent
--- reads stock, supplier, workshop capacity, and fault events through the Real-Time Context Engine, and plans the
--- parts reservation, the workshop markets and slots, and the message to vehicle owners.
---
--- The first decision per case counts (a second click cannot start a second plan) and only approvals run the agent.
--- Guardrails: the action is the one the engineer approved, never the agent's. The OTA campaign is the one the
--- engineer saw. Parts are never more than the stock the engineer saw nor 500. Slots are never more than 2000.
--- A failed or unreadable answer falls back to a rule: reserve parts for 2% of the affected vehicles.
+-- version: 2
+-- Execution plan. Only final decisions count (APPROVED or REJECTED; FIRST_APPROVAL of a CRITICAL case waits for the
+-- second engineer), and only the first final decision per case, so a second click cannot start a second plan.
+-- The containment planner agent reads stock, supplier terms, workshop capacity, and the vehicles reporting per market
+-- (counted by Flink in cohort_market_health) through the Real-Time Context Engine.
+-- Guardrails: the action is the one the engineers approved, never the agent's. The OTA campaign is the one the
+-- engineers saw. Parts are never more than the stock the engineers saw nor 500. Slots are never more than 2000.
+-- A failed or invalid answer falls back to a rule: reserve parts for 2% of the affected vehicles, within stock.
 INSERT INTO containment_actions
-WITH first_decision AS (
+WITH final_decisions AS (
   SELECT
     case_id,
     MIN(decided_at) AS decided_at,
     MAX(cohort_id) AS cohort_id,
     MAX(decision) AS decision,
     MAX(approved_action) AS approved_action,
-    MAX(engineer) AS engineer,
+    MAX(COALESCE(approvers, engineer)) AS approvers,
     MAX(ota_campaign_id) AS ota_campaign_id,
     MAX(repair_part_id) AS repair_part_id,
     MAX(stock_on_hand) AS stock_on_hand,
-    MAX(affected_vehicles) AS affected_vehicles
+    MAX(affected_vehicles) AS affected_vehicles,
+    MAX(baseline_upper_per_1000) AS baseline_upper_per_1000,
+    MAX(peak_rate_per_1000) AS peak_rate_per_1000
   FROM case_decisions
+  WHERE decision IN ('APPROVED', 'REJECTED')
   GROUP BY case_id
 ),
 new_decisions AS (
   SELECT *
   FROM TO_CHANGELOG(
-    input      => TABLE first_decision PARTITION BY case_id,
-    op_mapping => MAP['INSERT', 'FIRST_DECISION']
+    input      => TABLE final_decisions PARTITION BY case_id,
+    op_mapping => MAP['INSERT', 'FINAL_DECISION']
   )
 ),
 approved AS (
-  SELECT case_id, decided_at, cohort_id, approved_action, engineer, ota_campaign_id, repair_part_id,
-         stock_on_hand, affected_vehicles
+  SELECT case_id, decided_at, cohort_id, approved_action, approvers, ota_campaign_id, repair_part_id,
+         stock_on_hand, affected_vehicles, baseline_upper_per_1000, peak_rate_per_1000
   FROM new_decisions
   WHERE decision = 'APPROVED'
 ),
@@ -39,38 +42,37 @@ planned AS (
   SELECT a.*, r.agent_status, r.response
   FROM approved a,
   LATERAL TABLE(AI_RUN_AGENT(
-    'containment_planner_agent',
+    'containment_planner_agent_v2',
     CONCAT(
       'case_id=', a.case_id,
       '; cohort_id=', a.cohort_id,
-      '; approved_action=', a.approved_action,
-      '; affected_vehicles=', COALESCE(CAST(a.affected_vehicles AS STRING), 'unknown'),
-      '; repair_part_id=', COALESCE(a.repair_part_id, 'NONE'),
-      '; inventory_query=SELECT part_id, part_name, on_hand, updated_at FROM `inventory` WHERE part_id = ''', COALESCE(a.repair_part_id, 'NONE'), ''' ORDER BY updated_at DESC LIMIT 3',
-      '; supplier_query=SELECT part_id, lead_time_days, min_order_qty, unit_price_eur FROM `suppliers` WHERE part_id = ''', COALESCE(a.repair_part_id, 'NONE'), ''' LIMIT 3',
-      '; workshops_query=SELECT market, market_name, free_slots_next_7_days, as_of FROM `workshop_capacity` ORDER BY as_of DESC LIMIT 15',
-      '; faults_query=SELECT vin, market, fault_code, event_time FROM `vehicle_fault_events` WHERE cohort_id = ''', a.cohort_id, ''' ORDER BY event_time DESC LIMIT 60'
+      '; approved action=', a.approved_action,
+      '; approved by=', COALESCE(a.approvers, 'unknown'),
+      '; affected vehicles=', COALESCE(CAST(a.affected_vehicles AS STRING), 'unknown'),
+      '; repair part=', COALESCE(a.repair_part_id, 'NONE'),
+      '; stock on hand that the engineers saw=', COALESCE(CAST(a.stock_on_hand AS STRING), 'unknown')
     ),
-    CONCAT('CA-', a.case_id)
+    CONCAT('PLAN-', a.case_id),
+    'agent_trace_log'
   )) AS r(agent_status, response)
 ),
 parsed AS (
   SELECT
     *,
-    TRY_CAST(REGEXP_EXTRACT(response, 'PARTS=([0-9]{1,6})', 1) AS INT) AS agent_parts,
-    TRY_CAST(REGEXP_EXTRACT(response, 'SLOTS=([0-9]{1,6})', 1) AS INT) AS agent_slots,
-    NULLIF(TRIM(REGEXP_EXTRACT(response, 'MARKETS=([A-Z, ]{2,60})', 1)), 'NONE') AS agent_markets,
-    NULLIF(TRIM(REGEXP_EXTRACT(response, 'MESSAGE=([^;]{1,400})', 1)), 'NONE') AS agent_message,
-    TRIM(REGEXP_EXTRACT(response, 'RATIONALE=([^;]{1,700})', 1)) AS agent_rationale,
+    JSON_VALUE(answer, '$.parts' RETURNING INT) AS agent_parts,
+    JSON_VALUE(answer, '$.slots' RETURNING INT) AS agent_slots,
+    NULLIF(TRIM(JSON_VALUE(answer, '$.markets')), 'NONE') AS agent_markets,
+    JSON_VALUE(answer, '$.owner_message') AS agent_message,
+    JSON_VALUE(answer, '$.rationale') AS agent_rationale,
     CAST(CEIL(COALESCE(affected_vehicles, 0) * 0.02) AS INT) AS rule_parts,
     approved_action IN ('CHARGE_LIMIT_ADVISORY', 'WORKSHOP_CAMPAIGN') AS needs_workshop
-  FROM planned
+  FROM (SELECT *, REGEXP_EXTRACT(response, '(\{"[^\n]*\})[^{]*$', 1) AS answer FROM planned)
 ),
 checked AS (
   SELECT
     *,
-    COALESCE(agent_status = 'SUCCESS' AND agent_parts IS NOT NULL AND agent_slots IS NOT NULL
-             AND agent_rationale IS NOT NULL, FALSE) AS agent_ok
+    COALESCE(agent_status = 'SUCCESS' AND agent_parts >= 0 AND agent_slots >= 0
+             AND CHAR_LENGTH(agent_rationale) > 0, FALSE) AS agent_ok
   FROM parsed
 )
 SELECT
@@ -105,7 +107,9 @@ SELECT
   CASE WHEN agent_ok THEN 'AGENT' ELSE 'RULE_FALLBACK' END AS decided_by,
   agent_status,
   response AS agent_response,
-  engineer AS approved_by,
+  approvers AS approved_by,
   decided_at AS approved_at,
+  baseline_upper_per_1000,
+  peak_rate_per_1000,
   CURRENT_TIMESTAMP AS planned_at
 FROM checked;

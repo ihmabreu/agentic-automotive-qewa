@@ -13,6 +13,7 @@ destroy can find and delete them.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import re
 import time
 import uuid
@@ -69,9 +70,38 @@ def split_statements(text: str) -> list[str]:
     return statements
 
 
-def statement_name(sql_file: Path, index: int) -> str:
-    stem = re.sub(r"[^a-z0-9-]+", "-", sql_file.stem.lower()).strip("-")
-    return f"{STATEMENT_PREFIX}{stem}-{index}"
+VERSION_HEADER = re.compile(r"^--\s*version:\s*(\d+)\s*$", re.MULTILINE)
+SET_STATEMENT = re.compile(r"SET\s+'([^']+)'\s*=\s*'([^']*)'", re.IGNORECASE)
+
+
+def set_property(sql: str) -> tuple[str, str] | None:
+    """`SET 'key' = 'value'` as in the Flink SQL shell: a property for the statements after it in the same file."""
+    match = SET_STATEMENT.fullmatch(strip_leading_comments(sql).strip())
+    return (match.group(1), match.group(2)) if match else None
+
+
+def file_version(text: str) -> int:
+    """The job version from the `-- version: N` header of a .sql file (1 without a header)."""
+    match = VERSION_HEADER.search(text)
+    return int(match.group(1)) if match else 1
+
+
+def file_stem(sql_file: Path) -> str:
+    return re.sub(r"[^a-z0-9-]+", "-", sql_file.stem.lower()).strip("-")
+
+
+def statement_name(sql_file: Path, index: int, sql: str, version: int = 1) -> str:
+    """A continuous job is named after its file version (qewa-12-open-quality-cases-v2-1). A DDL statement is named
+    after a hash of its text (qewa-04-agents-1-3f2a9c1b), so a changed statement runs again on the next deploy."""
+    if is_continuous(sql):
+        return f"{STATEMENT_PREFIX}{file_stem(sql_file)}-v{version}-{index}"
+    return f"{STATEMENT_PREFIX}{file_stem(sql_file)}-{index}-{hashlib.sha256(sql.encode()).hexdigest()[:8]}"
+
+
+def same_slot(name: str, sql_file: Path, index: int) -> bool:
+    """True for any name that statement `index` of `sql_file` had: another version, another hash, or no suffix."""
+    pattern = rf"{re.escape(STATEMENT_PREFIX + file_stem(sql_file))}-(v\d+-)?{index}(-[0-9a-f]{{8}})?"
+    return re.fullmatch(pattern, name) is not None
 
 
 class FlinkSession:
@@ -124,9 +154,17 @@ class FlinkSession:
             time.sleep(2)
         return status
 
-    def delete(self, name: str) -> bool:
+    def delete(self, name: str, wait_seconds: int = 120) -> bool:
+        """Delete a statement and wait until its name is free (Confluent Cloud deletes asynchronously)."""
         response = requests.delete(f"{self.base}/{name}", auth=self.auth, timeout=30)
-        return response.status_code in (200, 202, 204, 404)
+        if response.status_code not in (200, 202, 204, 404):
+            return False
+        deadline = time.monotonic() + wait_seconds
+        while self.get(name) is not None:
+            if time.monotonic() > deadline:
+                return False
+            time.sleep(2)
+        return True
 
     def list_names(self, prefix: str = STATEMENT_PREFIX) -> list[str]:
         names: list[str] = []
@@ -176,7 +214,8 @@ class FlinkSession:
         finally:
             self.delete(name)
 
-    def apply(self, name: str, sql: str, *, restart_failed: bool = True) -> str:
+    def apply(self, name: str, sql: str, *, restart_failed: bool = True, from_latest: bool = False,
+              properties: dict[str, str] | None = None) -> str:
         """Submit a durable statement once. Returns what happened: created, kept, or restarted."""
         existing = self.get(name)
         if existing:
@@ -187,7 +226,10 @@ class FlinkSession:
                 return f"left as {phase}"
             self.delete(name)
             time.sleep(3)
-        self.submit(name, sql)
+        extra = dict(properties or {})
+        if from_latest:  # a replacement job must not process again what its predecessor already processed
+            extra["sql.tables.scan.startup.mode"] = "latest-offset"
+        self.submit(name, sql, extra or None)
         status = self.wait(name, until_running=is_continuous(sql))
         phase = status.get("status", {}).get("phase", "UNKNOWN")
         if phase == "FAILED":
@@ -196,11 +238,27 @@ class FlinkSession:
 
 
 def apply_file(session: FlinkSession, sql_file: Path) -> None:
+    """Apply every statement of a file. A job whose `-- version:` header went up replaces the running older version:
+    the old statement stops first, and the new one starts from the latest offset, so nothing is processed twice (no
+    duplicate agent calls). A new deployment starts from the earliest offset."""
     text = sql_file.read_text(encoding="utf-8")
-    for index, sql in enumerate(split_statements(text), start=1):
-        name = statement_name(sql_file, index)
-        outcome = session.apply(name, sql)
-        print(f"  {name}: {outcome}")
+    version = file_version(text)
+    existing = session.list_names(prefix=f"{STATEMENT_PREFIX}{file_stem(sql_file)}-")
+    properties: dict[str, str] = {}
+    index = 0
+    for sql in split_statements(text):
+        if prop := set_property(sql):
+            properties[prop[0]] = prop[1]
+            continue
+        index += 1
+        name = statement_name(sql_file, index, sql, version)
+        stale = [old for old in existing if old != name and same_slot(old, sql_file, index)]
+        for old in stale:
+            session.delete(old)
+            print(f"  {old}: deleted (replaced by {name})")
+        upgrade = bool(stale) and name not in existing and is_continuous(sql)
+        outcome = session.apply(name, sql, from_latest=upgrade, properties=properties)
+        print(f"  {name}: {outcome}{', from the latest offset' if upgrade else ''}")
 
 
 def main() -> None:

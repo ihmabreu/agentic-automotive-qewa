@@ -20,6 +20,18 @@
       "type": "string"
     },
     {
+      "name": "component_code",
+      "type": "string"
+    },
+    {
+      "name": "config_item",
+      "type": "string"
+    },
+    {
+      "name": "config_value",
+      "type": "string"
+    },
+    {
       "name": "cohort_attribute",
       "type": "string"
     },

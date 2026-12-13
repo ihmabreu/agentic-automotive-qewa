@@ -1,0 +1,43 @@
+{
+  "type": "record",
+  "name": "agent_trace_log_value",
+  "namespace": "org.apache.flink.avro.generated.record",
+  "fields": [
+    {
+      "name": "agent_name",
+      "type": "string"
+    },
+    {
+      "name": "job_id",
+      "type": "string"
+    },
+    {
+      "name": "request_id",
+      "type": "string"
+    },
+    {
+      "name": "statement_name",
+      "type": "string"
+    },
+    {
+      "name": "iteration",
+      "type": "int"
+    },
+    {
+      "name": "type",
+      "type": "string"
+    },
+    {
+      "name": "data",
+      "type": "string"
+    },
+    {
+      "name": "metrics",
+      "type": [
+        "null",
+        "string"
+      ],
+      "default": null
+    }
+  ]
+}

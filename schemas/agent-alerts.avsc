@@ -1,0 +1,42 @@
+{
+  "type": "record",
+  "name": "agent_alerts_value",
+  "namespace": "org.apache.flink.avro.generated.record",
+  "fields": [
+    {
+      "name": "agent_name",
+      "type": "string"
+    },
+    {
+      "name": "case_id",
+      "type": "string"
+    },
+    {
+      "name": "agent_status",
+      "type": [
+        "null",
+        "string"
+      ],
+      "default": null
+    },
+    {
+      "name": "detail",
+      "type": [
+        "null",
+        "string"
+      ],
+      "default": null
+    },
+    {
+      "name": "alerted_at",
+      "type": [
+        "null",
+        {
+          "type": "long",
+          "logicalType": "timestamp-millis"
+        }
+      ],
+      "default": null
+    }
+  ]
+}

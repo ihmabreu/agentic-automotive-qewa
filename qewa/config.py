@@ -19,8 +19,9 @@ TMP_DIR = ROOT / "tmp"
 
 
 def load_settings() -> None:
-    """Load `.env` into the process environment without overriding values that are already set."""
-    load_dotenv(ENV_FILE, override=False)
+    """Load `.env` into the process environment. `.env` wins over variables that a shell exported: the deploy writes
+    it for the current environment, and keys left over from a deleted environment fail with HTTP 401."""
+    load_dotenv(ENV_FILE, override=True)
 
 
 def setting(name: str, default: str | None = None) -> str:

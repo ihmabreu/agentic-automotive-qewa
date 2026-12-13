@@ -4,16 +4,21 @@
   uv run qewa-deploy --skip-core    # reuse the core infrastructure that already exists
 
 Steps:
- 1. Create a Cloud API key for Terraform (owned by the signed-in Confluent CLI user) in credentials.env.
- 2. Apply terraform/core: environment, Kafka cluster, Flink compute pool, service accounts, API keys, and the
-    Global API key of the Real-Time Context Engine (RTCE).
- 3. Write `.env` for the simulator, the API, and the dashboard.
+ 1. Create a Cloud API key for Terraform in credentials.env. This is the only step that uses the Confluent CLI
+    session (`confluent login`), and only when credentials.env has no key yet.
+ 2. Apply terraform/core: environment, Kafka cluster, Flink compute pool, service accounts, API keys (Kafka, Schema
+    Registry, Flink, Tableflow), and the Global API key of the Real-Time Context Engine (RTCE).
+ 3. Write `.env` for the simulator, the API, and the dashboard, with one sign-in token per demo engineer.
  4. Create the Flink MCP connection `rtce-connection` that the Streaming Agents use to query Lightning Tables.
  5. Create the tables, the model, the tool, and the agents (flink/0*.sql).
  6. Enable Lightning Tables and RTCE on every topic.
- 7. Start the continuous Flink jobs (flink/1*.sql).
- 8. Create the HTTP Sink V2 connector that sends containment actions to the downstream webhook.
- 9. Enable Tableflow (Iceberg, Confluent Managed Storage) on the case and action history topics.
+ 7. Start the continuous Flink jobs (flink/1*.sql). A job whose `-- version:` header went up replaces the running
+    older version and starts from the latest offset.
+ 8. Create the HTTP Sink V2 connector that sends plans, outcomes, 8D drafts, and agent alerts to the webhook.
+ 9. Enable Tableflow (Iceberg, Confluent Managed Storage) on the case, outcome, and health history topics.
+
+Steps 4, 6, 8, and 9 call the Confluent Cloud REST APIs with API keys (qewa/confluent_cloud.py), so an expired CLI
+session does not break a deploy. Every step is idempotent: rerun the deploy to finish or repair it.
 """
 
 from __future__ import annotations
@@ -21,6 +26,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import secrets
 import shutil
 import subprocess
 import sys
@@ -31,27 +37,38 @@ import requests
 from dotenv import dotenv_values
 
 from qewa import flink_sql
-from qewa.config import CORE_TF_DIR, CREDENTIALS_FILE, ENV_FILE, FLINK_DIR, ROOT, TMP_DIR
+from qewa.config import CORE_TF_DIR, CREDENTIALS_FILE, ENV_FILE, FLINK_DIR, ROOT
+from qewa.confluent_cloud import ConfluentCloud
 
 RTCE_CONNECTION = "rtce-connection"
 HTTP_SINK_NAME = "qewa-containment-webhook"
+# Actions, outcomes, supplier 8D drafts, and agent alerts go downstream.
+SINK_TOPICS = ("containment_actions", "case_outcomes", "supplier_8d_reports", "agent_alerts")
 
 # Topics the agents and the app read through Lightning Tables / RTCE.
 LIGHTNING_TOPICS = {
-    "vehicle_fault_events": "Fault codes reported by connected vehicles (synthetic fleet)",
-    "fleet_cohorts": "Vehicle cohorts that share powertrain, component, and software version or batch",
+    "vehicle_fault_events": "Fault codes reported by connected vehicles, with the vehicle configuration (synthetic)",
+    "fleet_cohorts": "Vehicle cohorts that share powertrain, component, and a configuration item",
     "ota_campaigns": "Over-the-air software campaigns and their rollout progress",
     "workshop_capacity": "Free workshop slots per market for the next seven days",
     "inventory": "Spare-part stock on hand",
     "suppliers": "Spare-part supplier lead times and minimum order quantities",
-    "cohort_health": "Fault counts per cohort and minute with the anomaly verdict of ML_DETECT_ANOMALIES",
-    "quality_cases": "Quality cases opened by the quality investigator agent",
-    "case_decisions": "Approvals and rejections of quality cases by quality engineers",
+    "cohort_health": "Fault rate per 1,000 online vehicles per cohort and minute, with the ML_DETECT_ANOMALIES verdict",
+    "cohort_market_health": "Vehicles that reported faults in the last 10 minutes per cohort and market (Flink counts)",
+    "quality_cases": "Quality cases opened by the quality investigator agent, one per anomaly episode",
+    "case_reviews": "Second opinions on CRITICAL cases from the reflection agent (drafter and critic)",
+    "case_decisions": "Approvals and rejections of quality cases by signed-in quality engineers",
     "containment_actions": "Containment plans written by the containment planner agent",
+    "case_outcomes": "Effectiveness checks of containment: EFFECTIVE or ESCALATED",
+    "supplier_8d_reports": "8D report drafts for suppliers of failing parts",
     "demand_forecast": "Spare-part demand forecast from ML_FORECAST",
     "reorder_decisions": "Spare-part reorder recommendations from the parts reorder agent",
+    "agent_trace_log": "Agent runtime log: model messages, tool calls, tool responses, and errors per request",
+    "agent_alerts": "Alerts for agent runs that fell back to a deterministic rule",
+    "agent_health": "Runs, fallbacks, and fallback rate per agent",
+    "case_status": "Lifecycle of every quality case, joined in Flink",
 }
-TABLEFLOW_TOPICS = ("quality_cases", "containment_actions", "cohort_health")
+TABLEFLOW_TOPICS = ("quality_cases", "containment_actions", "cohort_health", "case_outcomes", "supplier_8d_reports")
 
 GENERATED_KEYS_NOTE = "# Written by `uv run qewa-deploy` from terraform/core outputs. Gitignored: it holds secrets."
 # Illustrative assumptions for the business-impact panel, not measured values. Edit them in .env.
@@ -91,7 +108,7 @@ def step(title: str) -> None:
 
 
 def ensure_cli_login(quiet: bool = False) -> None:
-    """Steps 4, 6, 8, and 9 use the Confluent CLI session, which can expire during a long deploy."""
+    """Only step 1 uses the Confluent CLI session: to create the Terraform deploy key."""
     result = run(["confluent", "organization", "describe", "-o", "json"], check=False)
     if result.returncode != 0:
         sys.exit("The Confluent CLI is not signed in (or the session expired). Run `confluent login`, then "
@@ -106,6 +123,7 @@ def ensure_deploy_key() -> dict[str, str]:
     if creds.get("TF_VAR_confluent_cloud_api_key"):
         print("✓ Deploy key found in credentials.env")
         return creds
+    ensure_cli_login()
     result = run(["confluent", "api-key", "create", "--resource", "cloud", "--description", "qewa deploy key",
                   "-o", "json"])
     key = json.loads(result.stdout[result.stdout.index("{") :])
@@ -160,6 +178,26 @@ def write_env_file(path: Path, values: dict[str, str], header: str) -> None:
         pass
 
 
+# Fictional quality engineers who sign in to the app. Two of them are needed to approve a CRITICAL case.
+DEMO_ENGINEERS = (
+    ("ana.ribeiro", "Ana Ribeiro", "Quality engineer"),
+    ("bruno.costa", "Bruno Costa", "Quality engineer"),
+    ("carla.mendes", "Carla Mendes", "Quality lead"),
+)
+
+
+def engineer_tokens(existing: str | None) -> str:
+    """Keep the engineers and tokens from .env, or create them: one random bearer token per engineer."""
+    if existing:
+        try:
+            if json.loads(existing):
+                return existing
+        except ValueError:
+            pass
+    return json.dumps([{"id": i, "name": n, "role": r, "token": secrets.token_urlsafe(18)}
+                       for i, n, r in DEMO_ENGINEERS])
+
+
 def write_dotenv(outputs: dict[str, str]) -> dict[str, str]:
     region = outputs["cloud_region"]
     bootstrap = str(outputs["confluent_kafka_cluster_bootstrap_endpoint"]).removeprefix("SASL_SSL://")
@@ -184,6 +222,8 @@ def write_dotenv(outputs: dict[str, str]) -> dict[str, str]:
         "LIGHTNING_QUERY_ENDPOINT": f"https://sql.{region}.aws.confluent.cloud/query/v1",
         "LIGHTNING_API_KEY": outputs["rtce_global_api_key"],
         "LIGHTNING_API_SECRET": outputs["rtce_global_api_secret"],
+        "TABLEFLOW_API_KEY": outputs.get("app_manager_tableflow_api_key", ""),
+        "TABLEFLOW_API_SECRET": outputs.get("app_manager_tableflow_api_secret", ""),
         "RTCE_MCP_ENDPOINT": (
             f"https://mcp.{region}.aws.confluent.cloud/mcp/v1/context-engine"
             f"/organizations/{outputs['confluent_organization_id']}"
@@ -192,9 +232,11 @@ def write_dotenv(outputs: dict[str, str]) -> dict[str, str]:
         ),
     }
     existing = {k: v for k, v in dotenv_values(ENV_FILE).items() if v is not None} if ENV_FILE.exists() else {}
-    defaults = {"QEWA_API_URL": "http://127.0.0.1:8000", "WEBHOOK_URL": "", **KPI_DEFAULTS}
+    defaults = {"QEWA_API_URL": "http://127.0.0.1:8000", "WEBHOOK_URL": "", "QEWA_DEMO_SIGN_IN": "true",
+                **KPI_DEFAULTS}
     merged = {**generated, **{k: existing.get(k) or v for k, v in defaults.items()}}
     merged.update({k: v for k, v in existing.items() if k not in merged})
+    merged["QEWA_ENGINEERS"] = engineer_tokens(existing.get("QEWA_ENGINEERS"))
     write_env_file(ENV_FILE, merged, GENERATED_KEYS_NOTE)
     for key, value in merged.items():
         os.environ[key] = value
@@ -205,22 +247,15 @@ def write_dotenv(outputs: dict[str, str]) -> dict[str, str]:
 # ---------------------------------------------------------------------------- 4: RTCE connection for the agents
 
 
-def flink_scope(env: dict[str, str]) -> list[str]:
-    return ["--cloud", "aws", "--region", env["CC_REGION"], "--environment", env["CONFLUENT_ENVIRONMENT_ID"]]
+def cloud(env: dict[str, str]) -> ConfluentCloud:
+    creds = {k: v for k, v in dotenv_values(CREDENTIALS_FILE).items() if v} if CREDENTIALS_FILE.exists() else {}
+    return ConfluentCloud(env, creds)
 
 
 def ensure_rtce_connection(env: dict[str, str]) -> None:
-    ensure_cli_login(quiet=True)
-    exists = run(["confluent", "flink", "connection", "describe", RTCE_CONNECTION, *flink_scope(env)], check=False)
-    auth = ["--username", env["LIGHTNING_API_KEY"], "--password", env["LIGHTNING_API_SECRET"]]
-    if exists.returncode == 0:
-        run(["confluent", "flink", "connection", "update", RTCE_CONNECTION, *flink_scope(env), *auth,
-             "--transport-type", "STREAMABLE_HTTP"])
-        print(f"✓ Flink connection {RTCE_CONNECTION} refreshed")
-        return
-    run(["confluent", "flink", "connection", "create", RTCE_CONNECTION, *flink_scope(env), "--type", "mcp_server",
-         "--endpoint", env["RTCE_MCP_ENDPOINT"], *auth, "--transport-type", "STREAMABLE_HTTP"])
-    print(f"✓ Flink connection {RTCE_CONNECTION} created (streamable HTTP to the RTCE MCP server)")
+    outcome = cloud(env).create_or_update_mcp_connection(RTCE_CONNECTION, env["RTCE_MCP_ENDPOINT"],
+                                                         env["LIGHTNING_API_KEY"], env["LIGHTNING_API_SECRET"])
+    print(f"✓ Flink connection {RTCE_CONNECTION} {outcome} (streamable HTTP to the RTCE MCP server)")
 
 
 # ---------------------------------------------------------------------------- 5 and 7: Flink SQL
@@ -240,28 +275,18 @@ def apply_sql(prefix: str) -> None:
 # ---------------------------------------------------------------------------- 6: Lightning Tables / RTCE
 
 
-def rtce_topics(env: dict[str, str]) -> dict[str, str]:
-    result = run(["confluent", "rtce", "rtce-topic", "list", "--cluster", env["KAFKA_CLUSTER_ID"],
-                  "--environment", env["CONFLUENT_ENVIRONMENT_ID"], "-o", "json"], check=False)
-    if result.returncode != 0:
-        return {}
-    return {item["topic_name"]: item.get("phase", "UNKNOWN") for item in json.loads(result.stdout or "[]")}
-
-
 def enable_lightning(env: dict[str, str]) -> None:
-    ensure_cli_login(quiet=True)
-    enabled = rtce_topics(env)
+    client = cloud(env)
+    enabled = client.rtce_topics()
     failures = []
     for topic, description in LIGHTNING_TOPICS.items():
-        if enabled.get(topic) not in (None, "DISABLED", "FAILED"):
+        if enabled.get(topic) not in (None, "FAILED", "DELETING"):
             print(f"  {topic}: already enabled ({enabled[topic]})")
             continue
-        result = run(["confluent", "rtce", "rtce-topic", "create", "--cloud", "aws", "--region", env["CC_REGION"],
-                      "--environment", env["CONFLUENT_ENVIRONMENT_ID"], "--cluster", env["KAFKA_CLUSTER_ID"],
-                      "--topic-name", topic, "--description", description], check=False)
-        failed = result.returncode != 0 and "already exists" not in (result.stderr or "").lower()
-        print(f"  {topic}: {'FAILED ' + result.stderr.strip()[:300] if failed else 'enabled'}")
-        if failed:
+        try:
+            print(f"  {topic}: {client.enable_rtce_topic(topic, description)}")
+        except RuntimeError as exc:
+            print(f"  {topic}: FAILED {str(exc)[:300]}")
             failures.append(topic)
     if failures:
         sys.exit(f"Lightning Tables could not be enabled on {', '.join(failures)}. The agents need them. "
@@ -283,33 +308,32 @@ def ensure_webhook_url(env: dict[str, str]) -> str:
     return url
 
 
-def find_connector(env: dict[str, str], name: str) -> dict | None:
-    result = run(["confluent", "connect", "cluster", "list", "--cluster", env["KAFKA_CLUSTER_ID"],
-                  "--environment", env["CONFLUENT_ENVIRONMENT_ID"], "-o", "json"], check=False)
-    if result.returncode != 0:
-        return None
-    return next((item for item in json.loads(result.stdout or "[]") if item.get("name") == name), None)
-
-
-def delete_connector(env: dict[str, str], connector_id: str) -> None:
-    run(["confluent", "connect", "cluster", "delete", connector_id, "--cluster", env["KAFKA_CLUSTER_ID"],
-         "--environment", env["CONFLUENT_ENVIRONMENT_ID"], "--force"], check=False)
+def wait_for_connector(client: ConfluentCloud, timeout: int = 900) -> str:
+    """Connect accepts a connector before it provisions it, and provisioning can still fail: wait for the outcome."""
+    deadline, status = time.monotonic() + timeout, "PROVISIONING"
+    while time.monotonic() < deadline:
+        status = (client.find_connector(HTTP_SINK_NAME) or {}).get("status", "UNKNOWN")
+        if status in ("RUNNING", "FAILED"):
+            return status
+        time.sleep(10)
+    return status
 
 
 def ensure_http_sink(env: dict[str, str]) -> None:
-    ensure_cli_login(quiet=True)
-    existing = find_connector(env, HTTP_SINK_NAME)
-    if existing and existing.get("status") != "FAILED":
-        print(f"✓ Connector {HTTP_SINK_NAME} already exists ({existing.get('status')})")
+    client = cloud(env)
+    existing = client.find_connector(HTTP_SINK_NAME)
+    if existing and existing["status"] != "FAILED":
+        print(f"✓ Connector {HTTP_SINK_NAME} already exists ({existing['status']})")
         return
     if existing:
         print(f"  Replacing the FAILED connector {existing['id']}")
-        delete_connector(env, existing["id"])
+        client.delete_connector(HTTP_SINK_NAME)
+        time.sleep(15)
     url = ensure_webhook_url(env)
+    topics = ",".join(SINK_TOPICS)
     config = {
-        "name": HTTP_SINK_NAME,
         "connector.class": "HttpSinkV2",
-        "topics": "containment_actions",
+        "topics": topics,
         "input.data.format": "AVRO",
         "kafka.auth.mode": "KAFKA_API_KEY",
         "kafka.api.key": env["KAFKA_API_KEY"],
@@ -317,53 +341,49 @@ def ensure_http_sink(env: dict[str, str]) -> None:
         "http.api.base.url": url,
         "auth.type": "NONE",
         "https.ssl.enabled": "false",
+        # Failed deliveries are reported to an error topic instead of stopping the connector, records that cannot be
+        # converted go to a dead letter queue, and successful deliveries leave a receipt.
         "behavior.on.error": "IGNORE",
+        "reporter.error.topic.name": "qewa_delivery_errors",
+        "reporter.result.topic.name": "qewa_delivery_receipts",
+        "errors.tolerance": "all",
+        "errors.deadletterqueue.topic.name": "qewa_delivery_dlq",
         "apis.num": "1",
-        "api1.topics": "containment_actions",
+        "api1.topics": topics,
         "api1.http.request.method": "POST",
         "api1.request.body.format": "JSON",
+        # The record key (for example CA-<case>) is the idempotency key, so the receiver can drop a redelivery.
+        "api1.http.request.headers": "Idempotency-Key: ${key}|X-QEWA-Topic: ${topic}",
+        "api1.http.request.headers.separator": "|",
         "api1.max.batch.size": "1",
         "api1.batch.json.as.array": "false",
         "api1.behavior.on.null.values": "IGNORE",
         "api1.max.retries": "3",
         "tasks.max": "1",
     }
-    TMP_DIR.mkdir(exist_ok=True)
-    config_file = TMP_DIR / "http-sink.json"
-    write_json_private(config_file, config)
-    try:
-        run(["confluent", "connect", "cluster", "create", "--config-file", str(config_file),
-             "--cluster", env["KAFKA_CLUSTER_ID"], "--environment", env["CONFLUENT_ENVIRONMENT_ID"]])
-    finally:
-        config_file.unlink(missing_ok=True)
-    print(f"✓ Connector {HTTP_SINK_NAME} created: containment_actions → {url}")
-
-
-def write_json_private(path: Path, payload: dict) -> None:
-    path.write_text(json.dumps(payload, indent=2), encoding="utf-8")
-    try:
-        path.chmod(0o600)
-    except OSError:
-        pass
+    client.create_connector(HTTP_SINK_NAME, config)
+    print("  connector accepted, provisioning (this takes a few minutes)...")
+    status = wait_for_connector(client)
+    if status != "RUNNING":
+        sys.exit(f"Connector {HTTP_SINK_NAME} is {status}. Check it in the Confluent Cloud UI, then run "
+                 "`uv run qewa-deploy --skip-core --only sink`.")
+    print(f"✓ Connector {HTTP_SINK_NAME} RUNNING: {topics} → {url}")
 
 
 # ---------------------------------------------------------------------------- 9: Tableflow
 
 
 def enable_tableflow(env: dict[str, str]) -> None:
-    ensure_cli_login(quiet=True)
-    listed = run(["confluent", "tableflow", "topic", "list", "--cluster", env["KAFKA_CLUSTER_ID"],
-                  "--environment", env["CONFLUENT_ENVIRONMENT_ID"], "-o", "json"], check=False)
-    enabled = {item.get("topic_name") or item.get("name") for item in json.loads(listed.stdout or "[]")} \
-        if listed.returncode == 0 else set()
+    client = cloud(env)
+    enabled = client.tableflow_topics()
     for topic in TABLEFLOW_TOPICS:
-        if topic in enabled:
-            print(f"  {topic}: Tableflow already enabled")
+        if enabled.get(topic) not in (None, "FAILED"):
+            print(f"  {topic}: Tableflow already enabled ({enabled[topic]})")
             continue
-        result = run(["confluent", "tableflow", "topic", "enable", topic, "--cluster", env["KAFKA_CLUSTER_ID"],
-                      "--environment", env["CONFLUENT_ENVIRONMENT_ID"], "--storage-type", "MANAGED",
-                      "--table-formats", "ICEBERG"], check=False)
-        print(f"  {topic}: {'enabled' if result.returncode == 0 else 'FAILED ' + result.stderr.strip()[:300]}")
+        try:
+            print(f"  {topic}: {client.enable_tableflow(topic)}")
+        except RuntimeError as exc:
+            print(f"  {topic}: FAILED {str(exc)[:300]}")
 
 
 # ---------------------------------------------------------------------------- main
@@ -377,8 +397,6 @@ def main() -> None:
     args = parser.parse_args()
     os.chdir(ROOT)
 
-    step("Confluent CLI")
-    ensure_cli_login()
     if not args.skip_core and not args.only:
         step("1-2. Core infrastructure (Terraform)")
         apply_core(ensure_deploy_key())
@@ -388,7 +406,7 @@ def main() -> None:
         "connection": ("4. Flink connection to the Real-Time Context Engine", lambda: ensure_rtce_connection(env)),
         "ddl": ("5. Tables, model, tool, and agents", lambda: apply_sql("0")),
         "lightning": ("6. Lightning Tables and RTCE on every topic", lambda: enable_lightning(env)),
-        "jobs": ("7. Continuous Flink jobs", lambda: apply_sql("1")),
+        "jobs": ("7. Continuous Flink jobs", lambda: apply_sql("[1-9]")),
         "sink": ("8. HTTP Sink V2 connector", lambda: ensure_http_sink(env)),
         "tableflow": ("9. Tableflow (Iceberg, Confluent Managed Storage)", lambda: enable_tableflow(env)),
     }

@@ -1,32 +1,43 @@
 // QEWA architecture with pinned positions, so the steps read left to right.
 // Render: neato -n2 -Tpng -Gdpi=160 docs/architecture.dot -o docs/images/architecture.png
+//         neato -n2 -Tsvg docs/architecture.dot -o docs/images/architecture.svg
 digraph QEWA {
   graph [splines=true, overlap=false, fontname="Helvetica", pad=0.3, fontsize=16,
          label="Agentic Automotive QEWA — Quality Early Warning & Act for connected vehicles · Confluent Cloud (synthetic data)", labelloc=t];
   node  [shape=box, style="rounded,filled", fontname="Helvetica", fontsize=11, color="#555555", margin="0.12,0.06"];
   edge  [fontname="Helvetica", fontsize=9, color="#444444"];
 
-  llm [pos="330,470!", label="Claude Sonnet 4.6\nManaged Model Inference\n(hosted in Confluent)", fillcolor="#efe4fb"];
-  lt  [pos="720,470!", shape=cylinder, fillcolor="#e3f0fc",
-       label="Lightning Tables + Real-Time Context Engine (MCP)\n12 topics: fleet, campaigns, workshops, stock, suppliers,\nhealth, cases, decisions, plans, forecasts"];
-  tf  [pos="1110,470!", shape=cylinder, fillcolor="#e2f7ea",
-       label="Tableflow → Apache Iceberg\n(Confluent Managed Storage)\nquality_cases · containment_actions · cohort_health"];
+  llm [pos="380,520!", label="Claude Sonnet 4.6\nManaged Model Inference\n(hosted in Confluent)", fillcolor="#efe4fb"];
+  lt  [pos="840,520!", shape=cylinder, fillcolor="#e3f0fc",
+       label="Lightning Tables + Real-Time Context Engine (MCP)\n20 topics: fleet, campaigns, workshops, stock, suppliers, health,\nmarket counts, cases, reviews, decisions, plans, outcomes,\n8D drafts, forecasts, agent trace, alerts, case status"];
+  tf  [pos="1320,520!", shape=cylinder, fillcolor="#e2f7ea",
+       label="Tableflow → Apache Iceberg\n(Confluent Managed Storage)\ncases · plans · outcomes · 8D drafts · health"];
 
-  sim     [pos="100,290!", label="1 · Connected fleet\nsynthetic BEV · PHEV\nHEV · ICE vehicles", fillcolor="#f2f2f2"];
-  detect  [pos="330,290!", label="2 · Detect · Flink\nfaults per cohort per minute\nML_DETECT_ANOMALIES", fillcolor="#e2f7ea"];
-  triage  [pos="570,290!", label="3 · Triage\nStreaming Agent\nquality_investigator_agent", fillcolor="#fff1d6"];
-  human   [pos="800,290!", label="4 · Human in the loop\nStreamlit UI + FastAPI\nengineer approves / rejects", fillcolor="#fde2ea"];
-  contain [pos="1040,290!", label="5 · Contain\nStreaming Agent\ncontainment_planner_agent\nguardrails + rule fallback", fillcolor="#fff1d6"];
+  sim     [pos="100,320!", label="1 · Connected fleet\nsynthetic BEV · PHEV · HEV · ICE\nfaults + vehicles online", fillcolor="#f2f2f2"];
+  detect  [pos="380,320!", label="2 · Detect · Flink\nfault rate per 1,000 vehicles\nML_DETECT_ANOMALIES\n+ warm-up and effect-size guards", fillcolor="#e2f7ea"];
+  triage  [pos="640,320!", label="3 · Triage agent\nquality investigator\nchooses its own context\none case per episode", fillcolor="#fff1d6"];
+  review  [pos="640,175!", label="4 · Second opinion (CRITICAL)\ndrafter → critic → final\nreflection pattern", fillcolor="#fff1d6"];
+  human   [pos="900,320!", label="5 · Human in the loop\nStreamlit control room + FastAPI\nsigned-in engineers\nfour-eyes for CRITICAL", fillcolor="#fde2ea"];
+  contain [pos="1160,320!", label="6 · Contain\ncontainment planner agent\nguardrails + rule fallback", fillcolor="#fff1d6"];
+  verify  [pos="1420,320!", label="7 · Verify · Flink\nrate 4–5 min after the plan\nEFFECTIVE or ESCALATED", fillcolor="#e2f7ea"];
 
-  sink  [pos="900,100!", label="6a · Act\nHTTP Sink V2 connector\n→ downstream systems", fillcolor="#e3f0fc"];
-  parts [pos="1180,100!", label="6b · Spare parts\nStreaming Agent: parts_reorder_agent\n+ ML_FORECAST (PartsCast)", fillcolor="#fff1d6"];
+  parts [pos="960,90!", label="PartsCast: ML_FORECAST\n+ parts reorder agent", fillcolor="#fff1d6"];
+  d8    [pos="1210,90!", label="Supplier 8D agent\n8D draft for the supplier lot", fillcolor="#fff1d6"];
+  sink  [pos="1460,90!", label="HTTP Sink V2 → downstream\nplans · outcomes · 8D · alerts\nIdempotency-Key, DLQ", fillcolor="#e3f0fc"];
+  ops   [pos="300,90!", label="8 · Agent operations\nagent_trace_log · fallback alerts\nagent health · case_status", fillcolor="#f2f2f2"];
 
-  sim -> detect     [label="vehicle_fault_events", penwidth=1.8];
+  sim -> detect     [label="vehicle_fault_events\nfleet_exposure", penwidth=1.8];
   detect -> triage  [label="cohort_health", penwidth=1.8];
   triage -> human   [label="quality_cases", penwidth=1.8];
+  triage -> review  [label="CRITICAL", penwidth=1.4];
+  review -> human   [label="case_reviews", penwidth=1.4];
   human -> contain  [label="case_decisions", penwidth=1.8];
-  contain -> sink   [label="containment_actions", penwidth=1.8];
-  contain -> parts  [label="parts_usage", penwidth=1.8];
+  contain -> verify [label="containment_actions", penwidth=1.8];
+  contain -> parts  [label="parts_usage"];
+  contain -> d8     [label="workshop campaign"];
+  contain -> sink;
+  verify -> sink    [label="case_outcomes"];
+  d8 -> sink;
   contain -> sim    [label="closed loop: OTA wave paused, stock reserved, faults decay", style=dashed, color="#888888"];
 
   lt -> triage  [label="queryData", style=dashed, color="#2b78c5", fontcolor="#2b78c5"];
@@ -34,4 +45,5 @@ digraph QEWA {
   lt -> human   [label="SQL API", style=dashed, color="#2b78c5", fontcolor="#2b78c5"];
   llm -> triage [style=dotted, arrowhead=none, color="#8a5cc2"];
   tf -> human   [label="snapshot queries", style=dashed, color="#2f8f57", fontcolor="#2f8f57"];
+  ops -> triage [style=dotted, arrowhead=none, color="#888888"];
 }

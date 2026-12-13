@@ -1,3 +1,4 @@
+-- version: 2
 -- PartsCast continuity, step 2: forecast the demand of every spare part per one-minute window (one window stands
 -- for one day) with ML_FORECAST (ARIMA, built into Flink). It needs 10 windows of history per part.
 -- ML_FORECAST returns ARRAY<ROW<timestamp, forecast_value, lower_bound, upper_bound, rmse, aic>>, one row per

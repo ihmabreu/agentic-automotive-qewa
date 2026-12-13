@@ -7,7 +7,7 @@ an empty setting means "not set", and the app then shows no euro value for it.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Any
 
 from qewa.config import optional_setting
@@ -41,9 +41,10 @@ def parse_time(value: Any) -> datetime | None:
     if text.endswith("+00"):
         text += ":00"
     try:
-        return datetime.fromisoformat(text)
+        parsed = datetime.fromisoformat(text)
     except ValueError:
         return None
+    return parsed if parsed.tzinfo else parsed.replace(tzinfo=UTC)  # TIMESTAMP columns are UTC
 
 
 def minutes_between(start: Any, end: Any) -> float | None:
@@ -64,6 +65,7 @@ def to_int(value: Any) -> int | None:
 class CaseImpact:
     case_id: str
     action: str | None
+    outcome: str | None
     detection_minutes: float | None
     approval_minutes: float | None
     containment_minutes: float | None
@@ -87,9 +89,10 @@ def unit_cost(action: str | None, values: dict[str, float | None]) -> tuple[floa
 
 
 def case_impact(case: dict[str, Any], values: dict[str, float | None]) -> CaseImpact:
-    """KPIs of one merged case row (case, decision, action, and campaign fields from the API)."""
+    """KPIs of one merged case row from the API (case, final decision, plan, outcome, and OTA campaign)."""
     action_row = case.get("action") or {}
     decision = case.get("decision") or {}
+    outcome = (case.get("outcome") or {}).get("outcome")
     action = action_row.get("containment_action")
     protected: int | None = None
     if action == "OTA_HOLD":
@@ -106,9 +109,10 @@ def case_impact(case: dict[str, Any], values: dict[str, float | None]) -> CaseIm
     return CaseImpact(
         case_id=case["case_id"],
         action=action,
-        detection_minutes=minutes_between(case.get("anomaly_window_start"), case.get("opened_at")),
+        outcome=outcome,
+        detection_minutes=minutes_between(case.get("episode_start"), case.get("opened_at")),
         approval_minutes=minutes_between(case.get("opened_at"), decision.get("decided_at")),
-        containment_minutes=minutes_between(case.get("anomaly_window_start"), action_row.get("planned_at")),
+        containment_minutes=minutes_between(case.get("episode_start"), action_row.get("planned_at")),
         vehicles_protected=protected,
         avoided_failures=avoided_failures,
         avoided_cost_eur=avoided_cost,
@@ -116,25 +120,45 @@ def case_impact(case: dict[str, Any], values: dict[str, float | None]) -> CaseIm
     )
 
 
+def average(values: list[float | None]) -> float | None:
+    present = [v for v in values if v is not None]
+    return round(sum(present) / len(present), 1) if present else None
+
+
 def summary(cases: list[dict[str, Any]], values: dict[str, float | None] | None = None) -> dict[str, Any]:
+    """Lifecycle KPIs. Only containment that the effectiveness check verified counts as avoided cost; plans that
+    are not checked yet count as pending, and escalated plans (the fault rate did not fall) do not count."""
     values = values if values is not None else assumptions()
     impacts = [case_impact(case, values) for case in cases]
     contained = [i for i in impacts if i.action]
-    detection = [i.detection_minutes for i in impacts if i.detection_minutes is not None]
-    containment = [i.containment_minutes for i in contained if i.containment_minutes is not None]
+    effective = [i for i in contained if i.outcome == "EFFECTIVE"]
+    pending = [i for i in contained if i.outcome is None]
+    reductions = [(case.get("outcome") or {}).get("reduction_pct") for case in cases
+                  if (case.get("outcome") or {}).get("outcome") == "EFFECTIVE"]
     baseline_days = values["KPI_BASELINE_DETECTION_DAYS"]
-    average_detection = round(sum(detection) / len(detection), 1) if detection else None
-    costs = [i.avoided_cost_eur for i in contained if i.avoided_cost_eur is not None]
+    average_detection = average([i.detection_minutes for i in impacts])
+
+    def cost(items: list[CaseImpact]) -> float | None:
+        costs = [i.avoided_cost_eur for i in items if i.avoided_cost_eur is not None]
+        return sum(costs) if costs else None
+
     return {
         "cases_opened": len(impacts),
+        "cases_decided": sum(1 for case in cases if case.get("decision")),
+        "cases_rejected": sum(1 for case in cases if (case.get("decision") or {}).get("decision") == "REJECTED"),
         "cases_contained": len(contained),
+        "cases_effective": len(effective),
+        "cases_escalated": sum(1 for i in contained if i.outcome == "ESCALATED"),
         "average_detection_minutes": average_detection,
-        "average_containment_minutes": round(sum(containment) / len(containment), 1) if containment else None,
+        "average_approval_minutes": average([i.approval_minutes for i in impacts]),
+        "average_containment_minutes": average([i.containment_minutes for i in contained]),
+        "average_reduction_pct": average([float(r) for r in reductions if r is not None]),
         "detection_days_saved": round(baseline_days - average_detection / 1440, 1)
         if baseline_days is not None and average_detection is not None else None,
-        "vehicles_protected": sum(i.vehicles_protected or 0 for i in contained),
-        "avoided_failures": round(sum(i.avoided_failures or 0 for i in contained), 1),
-        "avoided_cost_eur": sum(costs) if costs else None,
+        "vehicles_protected": sum(i.vehicles_protected or 0 for i in effective + pending),
+        "avoided_failures": round(sum(i.avoided_failures or 0 for i in effective), 1),
+        "avoided_cost_eur": cost(effective),
+        "pending_cost_eur": cost(pending),
         "assumptions": {name: {"value": values.get(name), "meaning": meaning} for name, meaning in ASSUMPTIONS.items()},
         "per_case": [i.__dict__ for i in impacts],
     }

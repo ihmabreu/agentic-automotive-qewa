@@ -20,7 +20,7 @@
       "default": null
     },
     {
-      "name": "anomaly_window_start",
+      "name": "episode_start",
       "type": [
         "null",
         {
@@ -50,7 +50,31 @@
       "default": null
     },
     {
-      "name": "expected_upper_bound",
+      "name": "vehicles_online",
+      "type": [
+        "null",
+        "int"
+      ],
+      "default": null
+    },
+    {
+      "name": "fault_rate_per_1000",
+      "type": [
+        "null",
+        "double"
+      ],
+      "default": null
+    },
+    {
+      "name": "expected_rate_per_1000",
+      "type": [
+        "null",
+        "double"
+      ],
+      "default": null
+    },
+    {
+      "name": "upper_bound_per_1000",
       "type": [
         "null",
         "double"

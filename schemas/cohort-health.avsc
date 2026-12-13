@@ -23,14 +23,30 @@
     },
     {
       "name": "fault_count",
-      "type": "int"
+      "type": [
+        "null",
+        "int"
+      ],
+      "default": null
     },
     {
       "name": "vehicles_reporting",
-      "type": "int"
+      "type": [
+        "null",
+        "int"
+      ],
+      "default": null
     },
     {
-      "name": "expected_faults",
+      "name": "vehicles_online",
+      "type": [
+        "null",
+        "int"
+      ],
+      "default": null
+    },
+    {
+      "name": "fault_rate_per_1000",
       "type": [
         "null",
         "double"
@@ -38,7 +54,15 @@
       "default": null
     },
     {
-      "name": "expected_upper_bound",
+      "name": "expected_rate_per_1000",
+      "type": [
+        "null",
+        "double"
+      ],
+      "default": null
+    },
+    {
+      "name": "upper_bound_per_1000",
       "type": [
         "null",
         "double"

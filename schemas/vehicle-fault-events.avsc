@@ -12,10 +12,6 @@
       "type": "string"
     },
     {
-      "name": "cohort_id",
-      "type": "string"
-    },
-    {
       "name": "powertrain",
       "type": "string"
     },
@@ -25,6 +21,10 @@
     },
     {
       "name": "component",
+      "type": "string"
+    },
+    {
+      "name": "component_code",
       "type": "string"
     },
     {

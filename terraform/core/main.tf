@@ -37,6 +37,7 @@ locals {
     for label in [
       "env", "cluster", "app-manager", "compute-pool", "app-manager-kafka-api-key",
       "app-manager-sr-api-key", "app-manager-flink-api-key", "rtce-reader", "rtce-global-api-key",
+      "app-manager-tableflow-api-key",
       ] : label => (
       var.environment_name != "" && contains(["env", "cluster", "compute-pool"], label)
       ? upper("${var.environment_name}-${label}")
@@ -227,6 +228,23 @@ resource "confluent_api_key" "app-manager-flink-api-key" {
     environment {
       id = local.env_id
     }
+  }
+}
+
+# Tableflow API key for the deploy and destroy steps: the Tableflow REST API refuses a Cloud API key.
+resource "confluent_api_key" "app-manager-tableflow-api-key" {
+  display_name = local.display_name["app-manager-tableflow-api-key"]
+  description  = "Tableflow API key owned by the deploying user or the app-manager service account"
+  owner {
+    id          = local.key_owner.id
+    api_version = local.key_owner.api_version
+    kind        = local.key_owner.kind
+  }
+
+  managed_resource {
+    id          = "tableflow"
+    api_version = "tableflow/v1"
+    kind        = "Tableflow"
   }
 }
 
