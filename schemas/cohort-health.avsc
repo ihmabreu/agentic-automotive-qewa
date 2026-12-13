@@ -1,0 +1,53 @@
+{
+  "type": "record",
+  "name": "cohort_health_value",
+  "namespace": "org.apache.flink.avro.generated.record",
+  "fields": [
+    {
+      "name": "cohort_id",
+      "type": "string"
+    },
+    {
+      "name": "window_start",
+      "type": {
+        "type": "long",
+        "logicalType": "timestamp-millis"
+      }
+    },
+    {
+      "name": "window_end",
+      "type": {
+        "type": "long",
+        "logicalType": "timestamp-millis"
+      }
+    },
+    {
+      "name": "fault_count",
+      "type": "int"
+    },
+    {
+      "name": "vehicles_reporting",
+      "type": "int"
+    },
+    {
+      "name": "expected_faults",
+      "type": [
+        "null",
+        "double"
+      ],
+      "default": null
+    },
+    {
+      "name": "expected_upper_bound",
+      "type": [
+        "null",
+        "double"
+      ],
+      "default": null
+    },
+    {
+      "name": "is_anomaly",
+      "type": "boolean"
+    }
+  ]
+}

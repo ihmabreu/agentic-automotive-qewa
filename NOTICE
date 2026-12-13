@@ -1,0 +1,14 @@
+Agentic Automotive QEWA — Quality Early Warning & Act for connected vehicles
+Copyright (C) 2026 the QEWA author. Licensed under the GNU General Public License v3.0 (see LICENSE).
+
+This product includes software adapted from quickstart-streamhouse
+(https://github.com/confluentinc/quickstart-streamhouse), Copyright Confluent, Inc.,
+licensed under the Apache License, Version 2.0 (https://www.apache.org/licenses/LICENSE-2.0):
+
+- terraform/core/          Confluent Cloud environment, cluster, Flink compute pool, service accounts, and keys
+                           (defaults changed: resource prefix "qewa", region eu-central-1)
+- qewa/flink_sql.py        Flink Statements REST API client, adapted from scripts/pit_decisions/sql_shell.py
+
+QEWA also reuses code from PartsCast, an earlier project by the same author:
+the Lightning Tables SQL API client (qewa/lightning.py), the parts reorder agent, and the
+ML_FORECAST spare-part demand forecast.

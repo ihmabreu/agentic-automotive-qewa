@@ -1,0 +1,42 @@
+{
+  "type": "record",
+  "name": "ota_campaigns_value",
+  "namespace": "org.apache.flink.avro.generated.record",
+  "fields": [
+    {
+      "name": "campaign_id",
+      "type": "string"
+    },
+    {
+      "name": "cohort_id",
+      "type": "string"
+    },
+    {
+      "name": "software_version",
+      "type": "string"
+    },
+    {
+      "name": "wave",
+      "type": "int"
+    },
+    {
+      "name": "campaign_status",
+      "type": "string"
+    },
+    {
+      "name": "vehicles_targeted",
+      "type": "int"
+    },
+    {
+      "name": "vehicles_updated",
+      "type": "int"
+    },
+    {
+      "name": "as_of",
+      "type": {
+        "type": "long",
+        "logicalType": "timestamp-millis"
+      }
+    }
+  ]
+}

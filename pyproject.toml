@@ -1,0 +1,50 @@
+[project]
+name = "agentic-automotive-qewa"
+version = "1.0.0"
+description = "Agentic Automotive QEWA — Quality Early Warning & Act for connected vehicles, on Confluent Cloud (Streaming Agents + Lightning Tables)"
+readme = "README.md"
+license = { text = "GPL-3.0-or-later" }
+requires-python = ">=3.11"
+dependencies = [
+    "confluent-kafka[avro,schemaregistry]>=2.6,<3",
+    "fastapi>=0.115,<1",
+    "uvicorn>=0.30,<1",
+    "python-dotenv>=1.0,<2",
+    "requests>=2.31,<3",
+    "streamlit>=1.40,<2",
+    "pandas>=2.2,<4",
+    "altair>=5,<6",
+]
+
+[dependency-groups]
+dev = [
+    "pytest>=8",
+    "ruff>=0.6",
+    "httpx>=0.27",
+    "fastavro>=1.9",
+]
+
+[project.scripts]
+qewa-deploy = "qewa.deploy:main"
+qewa-destroy = "qewa.destroy:main"
+qewa-simulator = "qewa.fleet_simulator:main"
+qewa-api = "qewa.api:main"
+qewa-dashboard = "qewa.dashboard_launcher:main"
+qewa-sql = "qewa.flink_sql:main"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["qewa"]
+
+[tool.ruff]
+line-length = 120
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

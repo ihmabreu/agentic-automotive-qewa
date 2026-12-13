@@ -1,0 +1,74 @@
+{
+  "type": "record",
+  "name": "case_decisions_value",
+  "namespace": "org.apache.flink.avro.generated.record",
+  "fields": [
+    {
+      "name": "case_id",
+      "type": "string"
+    },
+    {
+      "name": "cohort_id",
+      "type": "string"
+    },
+    {
+      "name": "decision",
+      "type": "string"
+    },
+    {
+      "name": "approved_action",
+      "type": "string"
+    },
+    {
+      "name": "engineer",
+      "type": "string"
+    },
+    {
+      "name": "engineer_note",
+      "type": [
+        "null",
+        "string"
+      ],
+      "default": null
+    },
+    {
+      "name": "ota_campaign_id",
+      "type": [
+        "null",
+        "string"
+      ],
+      "default": null
+    },
+    {
+      "name": "repair_part_id",
+      "type": [
+        "null",
+        "string"
+      ],
+      "default": null
+    },
+    {
+      "name": "stock_on_hand",
+      "type": [
+        "null",
+        "int"
+      ],
+      "default": null
+    },
+    {
+      "name": "affected_vehicles",
+      "type": [
+        "null",
+        "int"
+      ],
+      "default": null
+    },
+    {
+      "name": "decided_at",
+      "type": {
+        "type": "long",
+        "logicalType": "timestamp-millis"
+      }
+    }
+  ]
+}

@@ -1,0 +1,78 @@
+{
+  "type": "record",
+  "name": "vehicle_fault_events_value",
+  "namespace": "org.apache.flink.avro.generated.record",
+  "fields": [
+    {
+      "name": "event_id",
+      "type": "string"
+    },
+    {
+      "name": "vin",
+      "type": "string"
+    },
+    {
+      "name": "cohort_id",
+      "type": "string"
+    },
+    {
+      "name": "powertrain",
+      "type": "string"
+    },
+    {
+      "name": "vehicle_model",
+      "type": "string"
+    },
+    {
+      "name": "component",
+      "type": "string"
+    },
+    {
+      "name": "fault_code",
+      "type": "string"
+    },
+    {
+      "name": "fault_description",
+      "type": "string"
+    },
+    {
+      "name": "software_version",
+      "type": [
+        "null",
+        "string"
+      ],
+      "default": null
+    },
+    {
+      "name": "battery_batch",
+      "type": [
+        "null",
+        "string"
+      ],
+      "default": null
+    },
+    {
+      "name": "supplier_lot",
+      "type": [
+        "null",
+        "string"
+      ],
+      "default": null
+    },
+    {
+      "name": "market",
+      "type": "string"
+    },
+    {
+      "name": "odometer_km",
+      "type": "int"
+    },
+    {
+      "name": "event_time",
+      "type": {
+        "type": "long",
+        "logicalType": "timestamp-millis"
+      }
+    }
+  ]
+}

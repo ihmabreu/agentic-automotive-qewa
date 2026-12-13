@@ -1,0 +1,38 @@
+{
+  "type": "record",
+  "name": "parts_usage_value",
+  "namespace": "org.apache.flink.avro.generated.record",
+  "fields": [
+    {
+      "name": "part_id",
+      "type": "string"
+    },
+    {
+      "name": "warehouse_id",
+      "type": "string"
+    },
+    {
+      "name": "quantity",
+      "type": "int"
+    },
+    {
+      "name": "usage_type",
+      "type": "string"
+    },
+    {
+      "name": "case_id",
+      "type": [
+        "null",
+        "string"
+      ],
+      "default": null
+    },
+    {
+      "name": "event_time",
+      "type": {
+        "type": "long",
+        "logicalType": "timestamp-millis"
+      }
+    }
+  ]
+}

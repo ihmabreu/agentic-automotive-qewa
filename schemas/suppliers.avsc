@@ -1,0 +1,34 @@
+{
+  "type": "record",
+  "name": "suppliers_value",
+  "namespace": "org.apache.flink.avro.generated.record",
+  "fields": [
+    {
+      "name": "part_id",
+      "type": "string"
+    },
+    {
+      "name": "supplier_id",
+      "type": "string"
+    },
+    {
+      "name": "lead_time_days",
+      "type": "int"
+    },
+    {
+      "name": "min_order_qty",
+      "type": "int"
+    },
+    {
+      "name": "unit_price_eur",
+      "type": "double"
+    },
+    {
+      "name": "updated_at",
+      "type": {
+        "type": "long",
+        "logicalType": "timestamp-millis"
+      }
+    }
+  ]
+}

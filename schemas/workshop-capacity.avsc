@@ -1,0 +1,30 @@
+{
+  "type": "record",
+  "name": "workshop_capacity_value",
+  "namespace": "org.apache.flink.avro.generated.record",
+  "fields": [
+    {
+      "name": "market",
+      "type": "string"
+    },
+    {
+      "name": "market_name",
+      "type": "string"
+    },
+    {
+      "name": "workshops",
+      "type": "int"
+    },
+    {
+      "name": "free_slots_next_7_days",
+      "type": "int"
+    },
+    {
+      "name": "as_of",
+      "type": {
+        "type": "long",
+        "logicalType": "timestamp-millis"
+      }
+    }
+  ]
+}

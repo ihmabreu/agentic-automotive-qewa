@@ -1,0 +1,30 @@
+{
+  "type": "record",
+  "name": "inventory_value",
+  "namespace": "org.apache.flink.avro.generated.record",
+  "fields": [
+    {
+      "name": "part_id",
+      "type": "string"
+    },
+    {
+      "name": "part_name",
+      "type": "string"
+    },
+    {
+      "name": "warehouse_id",
+      "type": "string"
+    },
+    {
+      "name": "on_hand",
+      "type": "int"
+    },
+    {
+      "name": "updated_at",
+      "type": {
+        "type": "long",
+        "logicalType": "timestamp-millis"
+      }
+    }
+  ]
+}

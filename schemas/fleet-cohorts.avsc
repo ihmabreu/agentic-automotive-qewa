@@ -1,0 +1,50 @@
+{
+  "type": "record",
+  "name": "fleet_cohorts_value",
+  "namespace": "org.apache.flink.avro.generated.record",
+  "fields": [
+    {
+      "name": "cohort_id",
+      "type": "string"
+    },
+    {
+      "name": "powertrain",
+      "type": "string"
+    },
+    {
+      "name": "vehicle_model",
+      "type": "string"
+    },
+    {
+      "name": "component",
+      "type": "string"
+    },
+    {
+      "name": "cohort_attribute",
+      "type": "string"
+    },
+    {
+      "name": "vehicles_in_field",
+      "type": "int"
+    },
+    {
+      "name": "markets",
+      "type": "string"
+    },
+    {
+      "name": "repair_part_id",
+      "type": [
+        "null",
+        "string"
+      ],
+      "default": null
+    },
+    {
+      "name": "as_of",
+      "type": {
+        "type": "long",
+        "logicalType": "timestamp-millis"
+      }
+    }
+  ]
+}
